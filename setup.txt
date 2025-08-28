@@ -1,0 +1,9 @@
+sudo sysctl -w net.ipv4.ip_forward=1
+
+sudo apt update && sudo apt install -y python3-pip
+pip3 install scapy==2.5.0 netifaces
+
+sudo python3 script.py \
+  --in-iface eth1 --out-iface eth2 \
+  --nat-src 10.0.0.10 --rewrite-sport 4000 --set-ttl 60 \
+  --tcp-flags PA --log-file changes.csv --pcap-dir ./pcaps --verbose
