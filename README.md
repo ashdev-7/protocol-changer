@@ -1,91 +1,138 @@
-# packet sniffer
-```markdown
-# Network Traffic Manipulator & Fault Injector
-### User-Space Packet Rewriting & Chaos Testing Tool
+# Advanced Network Traffic Analyzer
 
-This tool acts as a programmable **Man-in-the-Middle (MitM)**. It intercepts traffic at Layer 2, modifies headers (NAT, Port, TTL, Flags), or injects faults (Latency, Drop) in user-space before forwarding.
+### High-Performance Python Packet Sniffer & Forensics Tool
 
-It is designed for **Validation Testing**: verifying how firewalls and applications handle specific edge cases—such as specific TCP flag combinations, NAT scenarios, or high latency—that are difficult to reproduce with standard routers.
+A multi-threaded, memory-efficient network analyzer built on **Scapy**. Designed for network forensics, traffic debugging, and security auditing, this tool bypasses standard buffering limitations to allow long-running captures without memory leaks.
 
----
-
-## Critical Setup (Read First)
-**You must disable Kernel IP Forwarding.**
-Because this script handles forwarding in Python (User Space), leaving Linux Kernel forwarding enabled will result in **duplicate packets** (one from the OS, one from the script), causing TCP Resets and network storms.
-
-**1. Prepare the System** (Run these commands before starting):
-```bash
-# 1. Disable Kernel Routing (Stops the OS from forwarding original packets)
-sudo sysctl -w net.ipv4.ip_forward=0
-
-# 2. Prevent OS from sending RST (Reset) packets
-# (The OS doesn't know about connections the script is tracking, so we silence it)
-sudo iptables -A OUTPUT -p tcp --tcp-flags RST RST -j DROP
-
-```
-
-**2. Install Dependencies**
-
-```bash
-sudo apt update && sudo apt install -y python3-pip
-pip3 install scapy==2.5.0 netifaces
-
-```
+It leverages **Kernel-level BPF (Berkeley Packet Filters)** to filter traffic efficiently before it reaches the application layer.
 
 ---
 
-## Usage
+##  Key Features
 
-### 1. The "NAT & Header Rewrite" Scenario
+### Performance & Architecture
 
-Simulates a NAT gateway. Rewrites the Source IP to `10.0.0.10`, maps the source port to `4000`, sets a fixed TTL of `60`, and forces TCP flags to `PA` (Push/Ack).
+* **Memory Efficient Streaming:** Uses `store=False` to process packets in a stream rather than buffering them in RAM. capable of running 24/7.
+* **Kernel-Level Filtering:** Offloads filtering to the OS kernel using BPF syntax, significantly reducing CPU overhead.
+* **Multi-Threaded Statistics:** A dedicated background thread calculates and reports live traffic stats (PPS, BPS) without blocking packet processing.
+
+### Protocol Intelligence
+
+* **Layer 4 Analysis:** Decodes TCP Flags (SYN, ACK, FIN, RST) and tracks Sequence/Window numbers.
+* **Layer 7 Inspection:** Automatic detection and decoding of **HTTP** (Methods, URIs) and **DNS** (Queries, Resource Records).
+* **Pattern Matching:** fast payload inspection for common text protocols.
+
+### Reporting & Export
+
+* **Live Dashboard:** Real-time console output with configurable verbosity.
+* **Forensic Artifacts:** Simultaneous export to:
+* **CSV:** For spreadsheet analysis.
+* **PCAP:** For opening in Wireshark.
+* **JSON:** For ingestion into SIEMs or dashboards.
+
+
+
+---
+
+##  Installation
+
+**1. System Dependencies**
+Ensure `libpcap` is installed for optimal performance.
 
 ```bash
-sudo python3 protocol_changer.py \
-  --in-iface eth1 --out-iface eth2 \
-  --nat-src 10.0.0.10 --rewrite-sport 4000 \
-  --rewrite-dport 8080 --set-ttl 60 \
-  --tcp-flags PA \
-  --log-file changes.csv --pcap-dir ./pcaps --verbose
+# Debian/Ubuntu
+sudo apt update && sudo apt install -y python3-pip libpcap-dev
+
+# MacOS
+brew install libpcap
 
 ```
 
-### 2. Chaos Engineering (Latency & Loss)
-
-Inject artificial faults to test application resilience.
-
-* **Latency:** Adds 100ms delay to every packet.
-* **Drop Rate:** Randomly drops 5% of traffic.
+**2. Python Requirements**
 
 ```bash
-sudo python3 protocol_changer.py \
-  --in-iface eth1 --out-iface eth2 \
-  --delay-ms 100 --drop-rate 0.05
-
-```
-
-### 3. Protocol Bridging (TCP ↔ UDP)
-
-*Experimental:* Strips L4 headers to convert TCP payloads into stateless UDP datagrams.
-
-```bash
-# Convert incoming TCP -> Outgoing UDP
-sudo python3 protocol_changer.py --in-iface eth1 --out-iface eth2 --tcp-to-udp
+pip3 install scapy argparse
 
 ```
 
 ---
 
-## Output Files
+##  Usage Guide
 
-* **`changes.csv`**: A row-by-row log of every modified packet (Timestamp, Original Source, New Source, Notes).
-* **`./pcaps/`**: If enabled, contains `_before.pcap` and `_after.pcap` for forensic analysis in Wireshark.
+This tool requires **root/sudo** privileges to access the network interface.
 
-## Limitations
+### Quick Start
 
-* **Throughput:** This tool operates in Python User Space. It is limited to functional testing (approx. 100 packets/sec) and is **not** intended for high-performance load testing.
-* **L2 Injection:** It uses `sendp()` to inject Ethernet frames. It assumes the next-hop MAC address is reachable via standard ARP.
+Capture all traffic on `eth0` and show compact output.
+
+```bash
+sudo python3 sniffer.py -i eth0
 
 ```
 
+### 1. Web Traffic Audit (HTTP/HTTPS)
+
+Capture only web traffic, decode HTTP headers, and save to a CSV for audit.
+
+```bash
+sudo python3 sniffer.py -i eth0 \
+  -f tcp -p 80,443 \
+  --http-decode --payload \
+  --csv web_audit.csv
+
 ```
+
+### 2. DNS Debugging
+
+Isolate DNS queries to troubleshoot resolution issues or spot suspicious domains.
+
+```bash
+sudo python3 sniffer.py -i eth0 \
+  --filter dns \
+  --dns-decode \
+  --verbose
+
+```
+
+### 3. "Top Talker" Statistics
+
+Run in quiet mode and print a statistical summary every 5 seconds (great for throughput testing).
+
+```bash
+sudo python3 sniffer.py -i eth0 \
+  --quiet --stats-interval 5 \
+  --json final_stats.json
+
+```
+
+### 4. Advanced BPF Filtering
+
+Use raw BPF syntax for complex filtering logic (e.g., "Exclude SSH and my own IP").
+
+```bash
+sudo python3 sniffer.py -i eth0 \
+  --bpf "not port 22 and not src 192.168.1.50"
+
+```
+
+##  Command Line Arguments
+
+| Argument | Description |
+| --- | --- |
+| `-i`, `--iface` | **(Required)** Network interface to capture on (e.g., `eth0`, `wlan0`). |
+| `-f`, `--filter` | Protocol preset (`tcp`, `udp`, `dns`, `http`, `arp`). |
+| `-p`, `--port` | Port filter (single `80` or list `80,443`). |
+| `--bpf` | Custom BPF string. Overrides other filters. |
+| `--csv` | Path to save captured data as CSV. |
+| `--pcap` | Path to save packets as `.pcap` file. |
+| `--verbose` | Enable full packet details (Headers, Flags, Seq/Ack). |
+| `--hex` | Display a hexdump of the packet payload. |
+| `--payload` | Attempt to decode payload as ASCII text. |
+| `--stats-interval` | Interval (seconds) to print live statistics. |
+
+
+---
+
+###  Disclaimer
+
+This tool is intended for **authorized network administration and security research**. Unauthorized packet sniffing may violate privacy laws (e.g., GDPR, CCPA) and computer misuse acts. Ensure you have permission to monitor the network interface.
